@@ -32,6 +32,7 @@ def download_lines(report: DownloadReport) -> list[str]:
         f"{row.writer} {row.scope}: fetched={row.fetched} skipped={row.skipped} "
         f"inserted={row.inserted} updated={row.updated} quarantined={row.quarantined} "
         f"provider_outcome={row.provider_outcome.value} cursor={row.cursor or '-'}"
+        + (f" fault={row.fault}" if row.fault else "")
         for row in report.summaries
     ]
     rows = report.summaries

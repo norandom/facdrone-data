@@ -17,15 +17,18 @@ from facdrone_data.acquisition.families.cursors import FullWindow, MinMaxRangeGa
 from facdrone_data.acquisition.families.ports import FamilyPort, IncrementalStrategy, Normalizer
 from facdrone_data.acquisition.families.refresher import (
     DownloadInputs,
+    DownloadReport,
     FamilyRefresher,
     ProviderOutcome,
 )
 from facdrone_data.acquisition.families.symbol_mapping import ProviderSymbols
 from facdrone_data.acquisition.instrument_table import InstrumentTable
 from facdrone_data.acquisition.merge import UpsertPanel
+from facdrone_data.acquisition.requirement import DataCoverageReport
 from facdrone_data.acquisition.schema import DAILY_PRICES
 from facdrone_data.acquisition.symbol_registry import SymbolConfigError
 from facdrone_data.acquisition.validation import KeepAll
+from facdrone_data.cli.render import download_lines
 from facdrone_data.quality.ensemble import EnsembleValidator
 from facdrone_data.testing import EURUSD
 from facdrone_data.testing.fakes import FakeMarketDataClient, synthetic_daily_rows
@@ -38,6 +41,7 @@ MAPPERS = ProviderSymbols(InstrumentTable(()))
 
 _PRICE_COLS = ["symbol", "date", "open", "high", "low", "close", "volume"]
 WHEAT = CanonicalSymbol(canonical_id="ZW=F", asset_class=AssetClass.COMMODITIES, profit_ccy="USD")
+_NO_GAPS = DataCoverageReport((), (), (), ())
 
 
 class _PricesNormalizer:
@@ -305,3 +309,24 @@ def test_a_refetch_is_not_widened_to_the_stored_tail(prices_engine: Engine) -> N
     FamilyRefresher().run(inputs)
 
     assert client.calls == [FetchRequest("EURUSD", "daily_prices", *inputs.want)]
+
+
+def test_a_failed_request_is_named_in_the_summary(prices_engine: Engine) -> None:
+    """A fault the refresher fails open on used to leave no trace but the outcome
+    provider_unavailable, the same line an empty window printed, so a fault in this module's
+    own request read as an outage. The summary carries the exception's class; an empty
+    answer carries none."""
+
+    def _raise(req: object) -> pd.DataFrame:
+        raise KeyError("apikey=secret")
+
+    client = FakeMarketDataClient(provider=Provider.FMP)
+    client.fetch = _raise  # type: ignore[method-assign]
+    inputs = replace(_inputs(prices_engine, (EURUSD,)), clients={Provider.FMP: client})
+
+    (summary,) = FamilyRefresher().run(inputs).summaries
+
+    assert summary.provider_outcome is ProviderOutcome.PROVIDER_UNAVAILABLE
+    assert summary.fault == "KeyError"  # the class only: a message can carry a key
+    (line, *_rest) = download_lines(DownloadReport((summary,), coverage=_NO_GAPS))
+    assert line.endswith("provider_outcome=provider_unavailable cursor=- fault=KeyError")

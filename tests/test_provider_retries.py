@@ -127,7 +127,7 @@ def test_a_standing_fmp_throttle_yields_the_empty_frame_and_the_familys_summary_
     lines = download_lines(report)
     assert (
         "keyed_prices BBB: fetched=0 skipped=0 inserted=0 updated=0 quarantined=0 "
-        "provider_outcome=provider_unavailable cursor=-"
-    ) in lines
+        "provider_outcome=provider_unavailable cursor=- fault=FmpRequestError"
+    ) in lines  # the standing throttle is named, not only called unavailable
     assert any(line.startswith("free_prices AAA: fetched=5 ") for line in lines)
     assert _KEY not in caplog.text and "FMP request failed" in caplog.text

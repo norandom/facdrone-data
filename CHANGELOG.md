@@ -7,6 +7,12 @@ All notable changes to this module are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-07
+
+`facdrone-data` 1.0.1 and `facdrone-data-types` 1.0.1, released together (`facdrone-data`
+requires `facdrone-data-types==1.0.1`). The types package is unchanged; its version moves
+with the module's. No schema change and no migration.
+
 ### Fixed
 
 - A download no longer leaves a family behind the price panel. The window of an unranged

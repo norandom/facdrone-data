@@ -7,6 +7,15 @@ All notable changes to this module are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A download no longer leaves a family behind the price panel. The window of an unranged
+  download starts where `daily_prices` ends, and every cursor but the yfinance one started
+  its forward request no earlier than that, so a scope whose stored range ended before the
+  window (a monthly FRED series, the factor returns, the ETF holdings, one order-flow
+  symbol) was asked for the last week only and never caught up. The forward request now
+  starts at the scope's own stored tail. A refetch still requests exactly its window.
+
 ## [1.0.0] - 2026-10-28
 
 The first release: `facdrone-data` 1.0.0 and `facdrone-data-types` 1.0.0, released together

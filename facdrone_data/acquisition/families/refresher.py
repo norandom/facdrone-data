@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, cast
 import pandas as pd
 from sqlalchemy import Date, DateTime
 
+from facdrone_data.acquisition.families.cursors import stored_tail
 from facdrone_data.acquisition.families.ports import FamilyPort
 from facdrone_data.acquisition.requirement import DataCoverageReport
 from facdrone_data_types.ports import FetchRequest, ProviderAnsweredEmpty
@@ -250,7 +251,45 @@ def _gaps(
 ) -> tuple[tuple[date, date], ...]:
     if inputs.refetch:
         return (inputs.want,)
-    return port.incremental.gaps(inputs.engine, port.target_table, inputs.want, scope=scope)
+    want = _reaching_the_stored_tail(port, inputs, scope)
+    return port.incremental.gaps(inputs.engine, port.target_table, want, scope=scope)
+
+
+def _reaching_the_stored_tail(
+    port: FamilyPort, inputs: DownloadInputs, scope: str | None
+) -> tuple[date, date]:
+    """The run's window, started at the scope's own stored tail when that lies before it.
+
+    One window serves every family of a run, and an unranged download derives it from the
+    price panel alone. Every cursor but the yfinance one starts its forward request no
+    earlier than the window's start, so a scope whose stored range ended before the window
+    was asked for the window only: the days in between never landed, the next run's window
+    started later still, and the scope stayed behind for good. On the operator's store on
+    2026-12-07 the factor returns ended 2026-06-30, the monthly FRED series in July, the ETF
+    holdings in May and one order-flow symbol in 2025, while the price panel was current.
+
+    The window's start still bounds how far back an empty scope or a backfill reaches. A
+    scope that holds the window yields the gaps it yielded before. Only a date axis has a
+    tail (``etf_meta`` keys on ``symbol``, ``fmp_positions_summary`` on ``year``)."""
+    start, end = inputs.want
+    column = port.target_table.c[port.availability_column]
+    if not isinstance(column.type, (Date, DateTime)):
+        return inputs.want
+    tail = stored_tail(
+        inputs.engine, port.target_table, port.availability_column, _scope_column(port), scope
+    )
+    return inputs.want if tail is None or tail >= start else (tail, end)
+
+
+def _scope_column(port: FamilyPort) -> str | None:
+    """The column a scope's value is stored in: the cursor's own when it names one, else
+    the natural key's first column that is not the date axis; None for a global family."""
+    declared = getattr(port.incremental, "scope_column", None)
+    if isinstance(declared, str):
+        return declared
+    keyed = [name for name in port.natural_key if name != port.availability_column]
+    scoped = bool(port.scopes) or "symbol" in port.natural_key
+    return keyed[0] if scoped and keyed else None
 
 
 def _landed_summary(writer: str, label: str) -> FamilySummary:

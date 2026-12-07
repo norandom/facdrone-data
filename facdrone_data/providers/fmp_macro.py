@@ -172,6 +172,9 @@ class FmpMacroClient:
         )
         frame = pd.DataFrame(records)
         frame["date"] = snapshot  # stamp the snapshot date
+        # The fund the snapshot belongs to: the family's scopes are fund tickers with no
+        # canonical instrument behind them, so the normalizer reads the ticker from the row.
+        frame["symbol"] = req.provider_symbol
         return frame
 
     # ── stock news (90-day chunks) ───────────────────────────────────────────

@@ -18,12 +18,16 @@ from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Any
 
+import pandas as pd
+
 from facdrone_data.acquisition.families.normalizers.macro import (
+    ETF_HOLDINGS_FUNDS,
     EconomicCalendarNormalizer,
     EconomicIndicatorNormalizer,
     EtfHoldingsNormalizer,
     SectorPerformanceNormalizer,
     TreasuryRatesNormalizer,
+    macro_families,
 )
 from facdrone_data.acquisition.families.normalizers.news import NewsNormalizer
 from facdrone_data.acquisition.schema import (
@@ -247,6 +251,34 @@ def test_calendar_range_is_chunked_into_ninety_day_windows() -> None:
     assert len(seen) == 2
     assert seen[0][0] == "2024-01-01"
     assert seen[1][1] == "2024-06-01"  # the final window ends at req.end
+
+
+def test_etf_holdings_of_a_fund_scope_take_the_ticker_from_the_fetched_rows() -> None:
+    """The family's scopes are fund tickers, which are no instruments: the refresher hands
+    the normalizer no symbol. The fetch stamps the fund on each row and the normalizer reads
+    it. Without it every scope landed nothing: the table stopped at 2026-05-29."""
+    payload = [{"asset": "AAPL", "sharesNumber": 10, "weightPercentage": 7.1}]
+    raw = _client({"/etf/holdings": payload}).fetch(_req("fmp_etf_holdings"))
+    assert set(raw["symbol"]) == {"SPY"}  # the requested fund, stamped by fetch
+
+    out = EtfHoldingsNormalizer().normalize(raw, symbol=None, as_of=AS_OF)
+
+    assert out["symbol"].tolist() == ["SPY"]
+    assert out["asset"].tolist() == ["AAPL"]
+
+
+def test_etf_holdings_without_a_fund_on_the_rows_land_nothing() -> None:
+    raw = pd.DataFrame([{"asset": "AAPL", "date": "2024-03-01"}])
+    assert EtfHoldingsNormalizer().normalize(raw, symbol=None, as_of=AS_OF).empty
+
+
+def test_the_etf_holdings_family_iterates_the_declared_funds() -> None:
+    """Fourteen funds, not the instrument universe (no fund is in it) and not the 112 of
+    etf_meta (a snapshot is one row per holding per day)."""
+    (port,) = [p for p in macro_families() if p.writer == "refresh_etf_holdings"]
+    assert port.scopes == ETF_HOLDINGS_FUNDS
+    assert len(ETF_HOLDINGS_FUNDS) == len(set(ETF_HOLDINGS_FUNDS)) == 14
+    assert port.symbol_mapper is None
 
 
 # ── adapter contract surface ─────────────────────────────────────────────────

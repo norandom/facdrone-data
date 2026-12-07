@@ -30,7 +30,7 @@ it.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import pandas as pd
 
@@ -42,7 +42,6 @@ from facdrone_data.acquisition.families.normalizers._base import (
     stamp_updated_at,
 )
 from facdrone_data.acquisition.families.ports import FamilyPort
-from facdrone_data.acquisition.families.symbol_mapping import ProviderSymbols
 from facdrone_data.acquisition.merge import UpsertPanel
 from facdrone_data.acquisition.schema import (
     FMP_ECONOMIC_CALENDAR,
@@ -214,14 +213,18 @@ class SectorPerformanceNormalizer:
 class EtfHoldingsNormalizer:
     """FMP ``/etf/holdings`` → ``fmp_etf_holdings``.
 
-    The only symbol-keyed macro family. Coalesces ``asset``→``name``→``"unknown"``
-    and ``sharesNumber``→``shares``; ``date`` is the snapshot date the row carries."""
+    The only symbol-keyed macro family. The fund's ticker is ``symbol.canonical_id`` when
+    the scope is an instrument, else the ``symbol`` column the fetch stamped (the family's
+    scopes are fund tickers, which are no instruments). Coalesces
+    ``asset``→``name``→``"unknown"`` and ``sharesNumber``→``shares``; ``date`` is the
+    snapshot date the row carries."""
 
     def normalize(
         self, raw: pd.DataFrame, *, symbol: CanonicalSymbol | None, as_of: datetime
     ) -> pd.DataFrame:
-        if raw.empty or symbol is None:
+        if raw.empty or (symbol is None and "symbol" not in raw):
             return _empty(FMP_ETF_HOLDINGS)
+        fund = raw["symbol"] if symbol is None else symbol.canonical_id
         name = raw.get("name")
         asset = raw.get("asset")
         if asset is None:
@@ -241,7 +244,7 @@ class EtfHoldingsNormalizer:
             shares = primary.where(use_primary, fallback)
         out = pd.DataFrame(
             {
-                "symbol": symbol.canonical_id,
+                "symbol": fund,
                 "date": raw["date"],
                 "asset": asset,
                 "shares": shares,
@@ -253,6 +256,29 @@ class EtfHoldingsNormalizer:
         stamped = stamp_updated_at(out, FMP_ETF_HOLDINGS, as_of)
         projected = project_to_table(stamped, FMP_ETF_HOLDINGS)
         return dedup_on_primary_key(projected, FMP_ETF_HOLDINGS)
+
+
+# The funds whose holdings the store keeps: the eleven Select Sector SPDR funds and three
+# commodity-equity and commodity funds, the set `fmp_etf_holdings` held when the family was
+# scoped (operator decision 2026-12-07). The family iterated the instrument universe before,
+# which holds no fund: every scope was requested and none landed, and the table stopped at
+# 2026-05-29. Not the 112 funds of `etf_meta`: a snapshot is one row per holding per day.
+ETF_HOLDINGS_FUNDS: Final[tuple[str, ...]] = (
+    "COPX",
+    "GDX",
+    "USO",
+    "XLB",
+    "XLC",
+    "XLE",
+    "XLF",
+    "XLI",
+    "XLK",
+    "XLP",
+    "XLRE",
+    "XLU",
+    "XLV",
+    "XLY",
+)
 
 
 def macro_families() -> list[FamilyPort]:
@@ -314,6 +340,6 @@ def macro_families() -> list[FamilyPort]:
             normalizer=EtfHoldingsNormalizer(),
             availability_column="date",
             quality_policy_default="keep_all",
-            symbol_mapper=ProviderSymbols.fmp,
+            scopes=ETF_HOLDINGS_FUNDS,
         ),
     ]

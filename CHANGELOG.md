@@ -7,6 +7,11 @@ All notable changes to this module are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-07
+
+`facdrone-data` 1.0.2 and `facdrone-data-types` 1.0.2, released together. It supersedes
+1.0.1, which no consumer should pin. No schema change and no migration.
+
 ### Fixed
 
 - The stored tail is read by the family's cursor, not by the refresher. Release 1.0.1 read

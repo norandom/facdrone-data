@@ -7,6 +7,11 @@ All notable changes to this module are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-07
+
+`facdrone-data` 1.0.3 and `facdrone-data-types` 1.0.3, released together. No schema change
+and no migration.
+
 ### Fixed
 
 - `refresh_etf_holdings` lands rows again. The family iterated the instrument universe,

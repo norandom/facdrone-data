@@ -33,7 +33,11 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from facdrone_data.acquisition.families.cursors import FullWindow, MinMaxRangeGapFill
+from facdrone_data.acquisition.families.cursors import (
+    FullWindow,
+    FullWindowFromTail,
+    MinMaxRangeGapFill,
+)
 from facdrone_data.acquisition.families.normalizers._base import (
     coerce_date,
     drop_null_and_dedup,
@@ -378,7 +382,7 @@ def oecd_etf_families() -> list[FamilyPort]:
             target_table=FRED_SERIES,
             natural_key=("series_id", "date"),
             provider=Provider.OECD,
-            incremental=FullWindow(),
+            incremental=FullWindowFromTail(scope_column="series_id"),
             merge_strategy=UpsertPanel(),
             normalizer=OecdJapanCpiNormalizer(),
             availability_column="date",

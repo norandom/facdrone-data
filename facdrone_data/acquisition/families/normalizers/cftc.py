@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from facdrone_data.acquisition.families.cursors import FullWindow
+from facdrone_data.acquisition.families.cursors import FullWindowFromTail
 from facdrone_data.acquisition.families.normalizers._base import (
     coerce_date,
     project_to_table,
@@ -144,7 +144,7 @@ def cftc_families() -> list[FamilyPort]:
             target_table=CFTC_COT,
             natural_key=("symbol", "date"),
             provider=Provider.CFTC,
-            incremental=FullWindow(),
+            incremental=FullWindowFromTail(scope_column=None),
             merge_strategy=UpsertPanel(),
             normalizer=CftcCotNormalizer(),
             availability_column="date",

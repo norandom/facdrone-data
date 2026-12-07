@@ -17,12 +17,14 @@ from sqlalchemy import Engine, delete
 
 from facdrone_data.acquisition.families.cursors import (
     FullWindow,
+    FullWindowFromTail,
     MaxDateByName,
     MaxDateBySymbol,
     MaxDateGlobal,
     MinMaxRangeGapFill,
     YfMaxDateLastBar,
     _forward_gaps,
+    _from_the_tail,
     _last_bar_gaps,
     _minmax_gaps,
 )
@@ -116,8 +118,19 @@ def test_all_cursors_satisfy_the_incremental_strategy_protocol() -> None:
         MaxDateByName(),
         YfMaxDateLastBar(),
         FullWindow(),
+        FullWindowFromTail(),
     ):
         assert isinstance(cursor, IncrementalStrategy)
+
+
+def test_a_window_starts_at_a_tail_that_lies_before_it() -> None:
+    behind = date(2023, 11, 15)
+    assert _from_the_tail(WANT, behind) == (behind, WANT[1])
+
+
+@pytest.mark.parametrize("latest", [None, WANT[0], date(2024, 1, 20), date(2024, 3, 1)])
+def test_a_window_is_kept_without_a_tail_before_it(latest: date | None) -> None:
+    assert _from_the_tail(WANT, latest) == WANT
 
 
 # ── DB-backed ───────────────────────────────────────────────────────────────

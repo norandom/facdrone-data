@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from facdrone_data.acquisition.families.cursors import FullWindow
+from facdrone_data.acquisition.families.cursors import FullWindowFromTail
 from facdrone_data.acquisition.families.normalizers._base import (
     coerce_date,
     dedup_on_primary_key,
@@ -80,7 +80,7 @@ def fama_french_families() -> list[FamilyPort]:
             target_table=FAMA_FRENCH_FACTORS,
             natural_key=("date",),
             provider=Provider.KEN_FRENCH,
-            incremental=FullWindow(),
+            incremental=FullWindowFromTail(scope_column=None),
             merge_strategy=UpsertPanel(),
             normalizer=FamaFrenchNormalizer(),
             availability_column="date",

@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from facdrone_data.acquisition.families.cursors import FullWindow
+from facdrone_data.acquisition.families.cursors import FullWindowFromTail
 from facdrone_data.acquisition.families.normalizers._base import (
     coerce_date,
     project_to_table,
@@ -127,7 +127,7 @@ def fred_families() -> list[FamilyPort]:
             target_table=FRED_SERIES,
             natural_key=("series_id", "date"),
             provider=Provider.FRED,
-            incremental=FullWindow(),
+            incremental=FullWindowFromTail(scope_column="series_id"),
             merge_strategy=UpsertPanel(),
             normalizer=FredSeriesNormalizer(),
             availability_column="date",

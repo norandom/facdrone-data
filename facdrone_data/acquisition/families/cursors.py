@@ -17,9 +17,15 @@ Time-injected: a skip threshold compares the stored latest date to the requested
   with a per-family skip threshold.
 * ``YfMaxDateLastBar`` — yfinance fallback ONLY; ``start = last`` re-fetches the
   last stored bar so partial/incomplete bars get corrected via upsert.
-* ``FullWindow`` — the "full upsert" families (income/balance/key_metrics/grades/
-  cot/fred/fama_french/etf_meta): the endpoint returns full history, the upsert
-  dedups; the cursor always returns the requested window.
+* ``FullWindow`` — exactly the requested window, no stored read (``etf_meta``,
+  ``fmp_positions_summary``, and a caller that names its own window).
+* ``FullWindowFromTail`` — the "full upsert" families with a date axis (income/balance/
+  key_metrics/grades/cot/fred/fama_french/factor returns): the endpoint returns full
+  history, the upsert dedups; the window starts at the scope's stored tail when that lies
+  before it.
+
+Every cursor that reads a stored tail starts its forward request there when the tail lies
+before the window (``_from_the_tail``): a scope behind the price panel catches up.
 """
 
 from __future__ import annotations
@@ -66,6 +72,22 @@ def _minmax_gaps(
     if fwd_start <= end:
         ranges.append((fwd_start, end))
     return tuple(ranges)
+
+
+def _from_the_tail(want: _Range, latest: date | None) -> _Range:
+    """The window, started at the scope's stored tail when that lies before it.
+
+    One window serves every family of a run, and an unranged download derives it from the
+    price panel alone. A forward request that starts no earlier than the window's start
+    asks a scope whose stored range ended before the window for the window only: the days
+    in between never land, the next window starts later still, and the scope stays behind
+    for good while the price panel is current (the factor returns, the monthly FRED series
+    and institutional ownership on the operator's store, 2026-12-07).
+
+    The window's start still bounds an empty scope and a backfill, and a scope that holds
+    the window yields what it yielded before."""
+    start, end = want
+    return want if latest is None or latest >= start else (latest, end)
 
 
 def _forward_gaps(
@@ -118,15 +140,6 @@ def _stored_minmax(
     return (_as_date(lo), _as_date(hi))
 
 
-def stored_tail(
-    engine: Engine, table: Table, date_column: str, scope_column: str | None, scope: str | None
-) -> date | None:
-    """The newest stored date of one scope (the whole table without a scope), or None when
-    it holds nothing. The refresher reads it to start a forward request at the scope's own
-    tail when that lies before the window."""
-    return _stored_max(engine, table, date_column, scope_column, scope)
-
-
 # ── Typed cursors (IncrementalStrategy implementations) ─────────────────────
 @dataclass(frozen=True)
 class MinMaxRangeGapFill:
@@ -143,7 +156,8 @@ class MinMaxRangeGapFill:
         self, engine: Engine, table: Table, want: _Range, *, scope: str | None
     ) -> tuple[_Range, ...]:
         earliest, latest = _stored_minmax(engine, table, self.date_column, self.scope_column, scope)
-        return _minmax_gaps(want, earliest, latest, overlap_days=self.overlap_days)
+        reach = _from_the_tail(want, latest)
+        return _minmax_gaps(reach, earliest, latest, overlap_days=self.overlap_days)
 
 
 @dataclass(frozen=True)
@@ -161,7 +175,10 @@ class MaxDateBySymbol:
         self, engine: Engine, table: Table, want: _Range, *, scope: str | None
     ) -> tuple[_Range, ...]:
         latest = _stored_max(engine, table, self.date_column, self.scope_column, scope)
-        return _forward_gaps(want, latest, skip_days=self.skip_days, overlap_days=self.overlap_days)
+        reach = _from_the_tail(want, latest)
+        return _forward_gaps(
+            reach, latest, skip_days=self.skip_days, overlap_days=self.overlap_days
+        )
 
 
 @dataclass(frozen=True)
@@ -177,7 +194,9 @@ class MaxDateGlobal:
     ) -> tuple[_Range, ...]:
         del scope  # global: no filter
         latest = _stored_max(engine, table, self.date_column, None, None)
-        return _forward_gaps(want, latest, skip_days=self.skip_days, overlap_days=0)
+        return _forward_gaps(
+            _from_the_tail(want, latest), latest, skip_days=self.skip_days, overlap_days=0
+        )
 
 
 @dataclass(frozen=True)
@@ -193,7 +212,9 @@ class MaxDateByName:
         self, engine: Engine, table: Table, want: _Range, *, scope: str | None
     ) -> tuple[_Range, ...]:
         latest = _stored_max(engine, table, self.date_column, self.scope_column, scope)
-        return _forward_gaps(want, latest, skip_days=self.skip_days, overlap_days=0)
+        return _forward_gaps(
+            _from_the_tail(want, latest), latest, skip_days=self.skip_days, overlap_days=0
+        )
 
 
 @dataclass(frozen=True)
@@ -221,3 +242,23 @@ class FullWindow:
     ) -> tuple[_Range, ...]:
         del engine, table, scope
         return (want,)
+
+
+@dataclass(frozen=True)
+class FullWindowFromTail:
+    """A "full upsert" family with a date axis: the requested window, started at the
+    scope's stored tail when that lies before it (see ``_from_the_tail``).
+
+    ``FullWindow`` stays the exact window: a caller that names its own window (a refetch,
+    the consumer's intraday freshness request) must get that window and no more. A family
+    without a date axis (``etf_meta``, ``fmp_positions_summary``) keeps ``FullWindow``.
+    ``scope_column`` is None for a family whose one scope spans the table."""
+
+    date_column: str = "date"
+    scope_column: str | None = "symbol"
+
+    def gaps(
+        self, engine: Engine, table: Table, want: _Range, *, scope: str | None
+    ) -> tuple[_Range, ...]:
+        latest = _stored_max(engine, table, self.date_column, self.scope_column, scope)
+        return (_from_the_tail(want, latest),)

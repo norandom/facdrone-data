@@ -15,6 +15,9 @@ All notable changes to this module are recorded here. The format follows
   window (a monthly FRED series, the factor returns, the ETF holdings, one order-flow
   symbol) was asked for the last week only and never caught up. The forward request now
   starts at the scope's own stored tail. A refetch still requests exactly its window.
+- A request that raised is named on the scope's summary line (`fault=<exception class>`).
+  It printed `provider_outcome=provider_unavailable` alone, the same line as a window the
+  provider had no rows for, so a fault in this module's request read as an outage.
 
 ## [1.0.0] - 2026-10-28
 

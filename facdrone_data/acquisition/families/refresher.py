@@ -92,6 +92,10 @@ class FamilySummary:
     provider_outcome: ProviderOutcome
     quarantined: int = 0  # rows the gate refused before merge (the door, R6.4)
     cursor: date | None = None  # the newest availability date this run landed for the scope
+    # The class of the last exception a request of this scope raised, None when none did.
+    # The class only: a message can carry a key. It tells a fault in this module's own
+    # request from a window the provider had no rows for; both read provider_unavailable.
+    fault: str | None = None
 
 
 class Refusal(StrEnum):
@@ -191,10 +195,12 @@ class FamilyRefresher:
             fetched = inserted = updated = quarantined = 0
             raw_provider_responses = usable_gap_responses = empty_answers = 0
             cursor: date | None = None
+            fault: str | None = None
             for gap_start, gap_end in gaps:
                 request = FetchRequest(provider_symbol, port.target_table.name, gap_start, gap_end)
-                raw, answered_empty = _fetch(available_client, request)
+                raw, answered_empty, raised = _fetch(available_client, request)
                 empty_answers += answered_empty
+                fault = raised or fault
                 if raw.empty:  # fail-open: provider error/empty payload (R2.4)
                     continue
                 raw_provider_responses += 1
@@ -216,22 +222,34 @@ class FamilyRefresher:
             )
             out.append(
                 FamilySummary(
-                    port.writer, label, fetched, 0, inserted, updated, outcome, quarantined, cursor
+                    port.writer,
+                    label,
+                    fetched,
+                    0,
+                    inserted,
+                    updated,
+                    outcome,
+                    quarantined,
+                    cursor,
+                    fault,
                 )
             )
         return out
 
 
-def _fetch(client: MarketDataClient, request: FetchRequest) -> tuple[pd.DataFrame, bool]:
-    """One gap's raw frame, and whether the provider answered it with no rows. Any other
-    fault (HTTP error, missing optional SDK) fails open as an empty frame, so one source
-    never aborts the run (R2.4)."""
+def _fetch(
+    client: MarketDataClient, request: FetchRequest
+) -> tuple[pd.DataFrame, bool, str | None]:
+    """One gap's raw frame, whether the provider answered it with no rows, and the class of
+    the exception the request raised. Any fault but the empty answer (HTTP error, missing
+    optional SDK, an error in this module's own request) fails open as an empty frame, so
+    one source never aborts the run (R2.4); its class is returned so the summary names it."""
     try:
-        return client.fetch(request), False
+        return client.fetch(request), False, None
     except ProviderAnsweredEmpty:
-        return pd.DataFrame(), True
-    except Exception:  # noqa: BLE001 — provider/transport fault: fail open (R2.4)
-        return pd.DataFrame(), False
+        return pd.DataFrame(), True, None
+    except Exception as fault:  # noqa: BLE001 — provider/transport fault: fail open (R2.4)
+        return pd.DataFrame(), False, type(fault).__name__
 
 
 def _latest(cursor: date | None, port: FamilyPort, frame: pd.DataFrame) -> date | None:

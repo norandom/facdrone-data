@@ -118,6 +118,15 @@ def _stored_minmax(
     return (_as_date(lo), _as_date(hi))
 
 
+def stored_tail(
+    engine: Engine, table: Table, date_column: str, scope_column: str | None, scope: str | None
+) -> date | None:
+    """The newest stored date of one scope (the whole table without a scope), or None when
+    it holds nothing. The refresher reads it to start a forward request at the scope's own
+    tail when that lies before the window."""
+    return _stored_max(engine, table, date_column, scope_column, scope)
+
+
 # ── Typed cursors (IncrementalStrategy implementations) ─────────────────────
 @dataclass(frozen=True)
 class MinMaxRangeGapFill:

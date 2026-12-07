@@ -13,8 +13,8 @@ import pandas as pd
 import pytest
 from sqlalchemy import Engine, select
 
-from facdrone_data.acquisition.families.cursors import MinMaxRangeGapFill
-from facdrone_data.acquisition.families.ports import FamilyPort, Normalizer
+from facdrone_data.acquisition.families.cursors import FullWindow, MinMaxRangeGapFill
+from facdrone_data.acquisition.families.ports import FamilyPort, IncrementalStrategy, Normalizer
 from facdrone_data.acquisition.families.refresher import (
     DownloadInputs,
     FamilyRefresher,
@@ -28,7 +28,7 @@ from facdrone_data.acquisition.symbol_registry import SymbolConfigError
 from facdrone_data.acquisition.validation import KeepAll
 from facdrone_data.quality.ensemble import EnsembleValidator
 from facdrone_data.testing import EURUSD
-from facdrone_data.testing.fakes import FakeMarketDataClient
+from facdrone_data.testing.fakes import FakeMarketDataClient, synthetic_daily_rows
 from facdrone_data_types.enums import AssetClass
 from facdrone_data_types.ports import FetchRequest, ProviderAnsweredEmpty, SymbolRegistry
 from facdrone_data_types.symbols import CanonicalSymbol, Provider
@@ -246,3 +246,62 @@ def test_a_port_binds_its_normalizer_from_the_runs_identity_table(prices_engine:
     summary = FamilyRefresher().run(inputs).summaries[0]
     assert bound == [MAPPERS]  # once per run, with the run's mappers
     assert summary.inserted == 5
+
+
+def _stored(engine: Engine, start: date, end: date) -> None:
+    """EURUSD rows the panel already holds, landed through the family's own merge."""
+    UpsertPanel().merge(
+        engine, DAILY_PRICES, synthetic_daily_rows("EURUSD", start, end)[_PRICE_COLS]
+    )
+
+
+@pytest.mark.parametrize(
+    ("incremental", "first_requested_day"),
+    [
+        (MinMaxRangeGapFill(), date(2023, 12, 11)),  # the day after the stored tail
+        (FullWindow(), date(2023, 12, 10)),  # the stored tail itself, re-requested
+    ],
+)
+def test_a_scope_behind_the_window_is_requested_from_its_own_tail(
+    prices_engine: Engine, incremental: IncrementalStrategy, first_requested_day: date
+) -> None:
+    """The window of an unranged download starts where the price panel ends. A scope whose
+    stored range ends before that start was asked for the window only, so the days between
+    its tail and the window never landed and it stayed behind for good (the monthly FRED
+    series, the factor returns and one order-flow symbol on the operator's store,
+    2026-12-07). The forward request reaches back to the scope's own tail."""
+    _stored(prices_engine, date(2023, 12, 1), date(2023, 12, 10))
+    inputs = _inputs(prices_engine, (EURUSD,))
+    inputs = replace(inputs, families=(replace(_port(), incremental=incremental),))
+    client = cast(FakeMarketDataClient, inputs.clients[Provider.FMP])
+
+    (summary,) = FamilyRefresher().run(inputs).summaries
+
+    assert client.calls == [
+        FetchRequest("EURUSD", "daily_prices", first_requested_day, inputs.want[1])
+    ]
+    assert summary.provider_outcome is ProviderOutcome.PROVIDER_VERIFIED
+    held = pd.read_sql(select(DAILY_PRICES.c.date).order_by(DAILY_PRICES.c.date), prices_engine)
+    assert len(held) == 36  # 2023-12-01 .. 2024-01-05 without a hole
+
+
+def test_a_scope_without_history_is_requested_for_the_window(prices_engine: Engine) -> None:
+    """Nothing stored means no tail to reach back to: the window is the request."""
+    inputs = _inputs(prices_engine, (EURUSD,))
+    inputs = replace(inputs, families=(replace(_port(), incremental=FullWindow()),))
+    client = cast(FakeMarketDataClient, inputs.clients[Provider.FMP])
+
+    FamilyRefresher().run(inputs)
+
+    assert client.calls == [FetchRequest("EURUSD", "daily_prices", *inputs.want)]
+
+
+def test_a_refetch_is_not_widened_to_the_stored_tail(prices_engine: Engine) -> None:
+    """A refetch re-requests exactly the window the operator named."""
+    _stored(prices_engine, date(2023, 12, 1), date(2023, 12, 10))
+    inputs = replace(_inputs(prices_engine, (EURUSD,)), refetch=True)
+    client = cast(FakeMarketDataClient, inputs.clients[Provider.FMP])
+
+    FamilyRefresher().run(inputs)
+
+    assert client.calls == [FetchRequest("EURUSD", "daily_prices", *inputs.want)]

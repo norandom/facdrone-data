@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from facdrone_data.acquisition.families.cursors import FullWindow, MaxDateBySymbol
+from facdrone_data.acquisition.families.cursors import FullWindowFromTail, MaxDateBySymbol
 from facdrone_data.acquisition.families.normalizers._base import (
     coerce_date,
     dedup_on_primary_key,
@@ -156,7 +156,7 @@ def cot_families() -> list[FamilyPort]:
             target_table=FMP_COT,
             natural_key=("symbol", "date"),
             provider=Provider.FMP,
-            incremental=FullWindow(),
+            incremental=FullWindowFromTail(),
             merge_strategy=UpsertPanel(),
             normalizer=CotNormalizer(),
             availability_column="date",

@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from facdrone_data.acquisition.families.cursors import FullWindow
+from facdrone_data.acquisition.families.cursors import FullWindowFromTail
 from facdrone_data.acquisition.families.normalizers._base import (
     coerce_date,
     dedup_on_primary_key,
@@ -188,7 +188,7 @@ def analyst_families() -> list[FamilyPort]:
             target_table=FMP_ANALYST_ESTIMATES,
             natural_key=("symbol", "date"),
             provider=Provider.FMP,
-            incremental=FullWindow(),
+            incremental=FullWindowFromTail(),
             merge_strategy=UpsertPanel(),
             normalizer=AnalystEstimatesNormalizer(),
             availability_column="date",
@@ -200,7 +200,7 @@ def analyst_families() -> list[FamilyPort]:
             target_table=FMP_ANALYST_GRADES,
             natural_key=("symbol", "date"),
             provider=Provider.FMP,
-            incremental=FullWindow(),
+            incremental=FullWindowFromTail(),
             merge_strategy=UpsertPanel(),
             normalizer=AnalystGradesNormalizer(),
             availability_column="date",
@@ -212,7 +212,7 @@ def analyst_families() -> list[FamilyPort]:
             target_table=FMP_GRADE_ACTIONS,
             natural_key=("symbol", "date", "grading_company"),
             provider=Provider.FMP,
-            incremental=FullWindow(),
+            incremental=FullWindowFromTail(),
             merge_strategy=UpsertPanel(),
             normalizer=GradeActionsNormalizer(),
             availability_column="date",

@@ -31,7 +31,11 @@ from typing import TYPE_CHECKING, cast
 
 import pandas as pd
 
-from facdrone_data.acquisition.families.cursors import FullWindow, MaxDateBySymbol
+from facdrone_data.acquisition.families.cursors import (
+    FullWindow,
+    FullWindowFromTail,
+    MaxDateBySymbol,
+)
 from facdrone_data.acquisition.families.normalizers._base import (
     coerce_date,
     project_to_table,
@@ -217,7 +221,7 @@ def ownership_families() -> list[FamilyPort]:
             target_table=FMP_INSTITUTIONAL_OWNERSHIP,
             natural_key=("symbol", "year", "quarter"),
             provider=Provider.FMP,
-            incremental=FullWindow(),
+            incremental=FullWindowFromTail(date_column="filing_date"),
             merge_strategy=UpsertPanel(),
             normalizer=InstitutionalOwnershipNormalizer(),
             availability_column="filing_date",

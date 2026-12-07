@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from facdrone_data.acquisition.families.cursors import FullWindow
+from facdrone_data.acquisition.families.cursors import FullWindowFromTail
 from facdrone_data.acquisition.families.normalizers._base import (
     coerce_date,
     dedup_on_primary_key,
@@ -304,7 +304,7 @@ def fundamentals_families() -> list[FamilyPort]:
             target_table=FMP_CASH_FLOW,
             natural_key=("symbol", "date", "period", "filing_date"),
             provider=Provider.FMP,
-            incremental=FullWindow(),
+            incremental=FullWindowFromTail(),
             merge_strategy=UpsertPanel(),
             normalizer=CashFlowNormalizer(),
             availability_column="date",
@@ -316,7 +316,7 @@ def fundamentals_families() -> list[FamilyPort]:
             target_table=FMP_EARNINGS_CALENDAR,
             natural_key=("symbol", "date"),
             provider=Provider.FMP,
-            incremental=FullWindow(),
+            incremental=FullWindowFromTail(),
             merge_strategy=UpsertPanel(),
             normalizer=EarningsCalendarNormalizer(),
             availability_column="date",
@@ -336,7 +336,7 @@ def _port(
         target_table=table,
         natural_key=("symbol", "date", "period"),
         provider=Provider.FMP,
-        incremental=FullWindow(),
+        incremental=FullWindowFromTail(),
         merge_strategy=UpsertPanel(),
         normalizer=normalizer,
         availability_column="date",

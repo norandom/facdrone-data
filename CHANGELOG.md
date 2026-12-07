@@ -7,6 +7,21 @@ All notable changes to this module are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The stored tail is read by the family's cursor, not by the refresher. Release 1.0.1 read
+  it in the refresher for every cursor, with two faults. A caller that binds `FullWindow` to
+  request exactly the window it names (a consumer's intraday freshness request) had that
+  window started at a tail that could be months old. And a consumer that binds its own
+  cursor and merge could no longer run the refresher without a database. The cursors that
+  already read a stored tail start their forward request there; the dated full-upsert
+  families declare the new `FullWindowFromTail`; `FullWindow` is the exact window again.
+
+### Removed
+
+- `facdrone_data.acquisition.families.cursors.stored_tail`, added in 1.0.1 for the
+  refresher's read and named in no document.
+
 ## [1.0.1] - 2026-12-07
 
 `facdrone-data` 1.0.1 and `facdrone-data-types` 1.0.1, released together (`facdrone-data`

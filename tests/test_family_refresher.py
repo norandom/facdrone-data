@@ -11,19 +11,29 @@ from typing import cast
 
 import pandas as pd
 import pytest
-from sqlalchemy import Engine, select
+from sqlalchemy import Date, DateTime, Engine, Table, select
 
-from facdrone_data.acquisition.families.cursors import FullWindow, MinMaxRangeGapFill
-from facdrone_data.acquisition.families.ports import FamilyPort, IncrementalStrategy, Normalizer
+from facdrone_data.acquisition.families.cursors import (
+    FullWindow,
+    FullWindowFromTail,
+    MinMaxRangeGapFill,
+)
+from facdrone_data.acquisition.families.ports import (
+    FamilyPort,
+    IncrementalStrategy,
+    MergeStrategy,
+    Normalizer,
+)
 from facdrone_data.acquisition.families.refresher import (
     DownloadInputs,
     DownloadReport,
     FamilyRefresher,
     ProviderOutcome,
 )
+from facdrone_data.acquisition.families.registry import download_families
 from facdrone_data.acquisition.families.symbol_mapping import ProviderSymbols
 from facdrone_data.acquisition.instrument_table import InstrumentTable
-from facdrone_data.acquisition.merge import UpsertPanel
+from facdrone_data.acquisition.merge import MergeReceipt, UpsertPanel
 from facdrone_data.acquisition.requirement import DataCoverageReport
 from facdrone_data.acquisition.schema import DAILY_PRICES
 from facdrone_data.acquisition.symbol_registry import SymbolConfigError
@@ -263,7 +273,7 @@ def _stored(engine: Engine, start: date, end: date) -> None:
     ("incremental", "first_requested_day"),
     [
         (MinMaxRangeGapFill(), date(2023, 12, 11)),  # the day after the stored tail
-        (FullWindow(), date(2023, 12, 10)),  # the stored tail itself, re-requested
+        (FullWindowFromTail(), date(2023, 12, 10)),  # the stored tail itself, re-requested
     ],
 )
 def test_a_scope_behind_the_window_is_requested_from_its_own_tail(
@@ -272,8 +282,8 @@ def test_a_scope_behind_the_window_is_requested_from_its_own_tail(
     """The window of an unranged download starts where the price panel ends. A scope whose
     stored range ends before that start was asked for the window only, so the days between
     its tail and the window never landed and it stayed behind for good (the monthly FRED
-    series, the factor returns and one order-flow symbol on the operator's store,
-    2026-12-07). The forward request reaches back to the scope's own tail."""
+    series, the factor returns and institutional ownership on the operator's store,
+    2026-12-07). The family's cursor starts the forward request at the scope's own tail."""
     _stored(prices_engine, date(2023, 12, 1), date(2023, 12, 10))
     inputs = _inputs(prices_engine, (EURUSD,))
     inputs = replace(inputs, families=(replace(_port(), incremental=incremental),))
@@ -292,12 +302,79 @@ def test_a_scope_behind_the_window_is_requested_from_its_own_tail(
 def test_a_scope_without_history_is_requested_for_the_window(prices_engine: Engine) -> None:
     """Nothing stored means no tail to reach back to: the window is the request."""
     inputs = _inputs(prices_engine, (EURUSD,))
+    inputs = replace(inputs, families=(replace(_port(), incremental=FullWindowFromTail()),))
+    client = cast(FakeMarketDataClient, inputs.clients[Provider.FMP])
+
+    FamilyRefresher().run(inputs)
+
+    assert client.calls == [FetchRequest("EURUSD", "daily_prices", *inputs.want)]
+
+
+def test_the_exact_window_cursor_is_not_widened_to_the_stored_tail(prices_engine: Engine) -> None:
+    """``FullWindow`` is what a caller binds to request the window it names and no more:
+    the consumer's daemon swaps it in for an intraday freshness request inside a decision.
+    Release 1.0.1 read the tail in the refresher, for every cursor, so that request would
+    have reached back to a tail months old."""
+    _stored(prices_engine, date(2023, 12, 1), date(2023, 12, 10))
+    inputs = _inputs(prices_engine, (EURUSD,))
     inputs = replace(inputs, families=(replace(_port(), incremental=FullWindow()),))
     client = cast(FakeMarketDataClient, inputs.clients[Provider.FMP])
 
     FamilyRefresher().run(inputs)
 
     assert client.calls == [FetchRequest("EURUSD", "daily_prices", *inputs.want)]
+
+
+class _OneGap:
+    """A consumer's stand-in cursor: the window, read from nothing."""
+
+    def gaps(
+        self, engine: Engine, table: Table, want: tuple[date, date], *, scope: str | None
+    ) -> tuple[tuple[date, date], ...]:
+        del engine, table, scope
+        return (want,)
+
+
+def test_the_refresher_reads_the_store_only_through_the_cursor(prices_engine: Engine) -> None:
+    """The cursor is the seam for every stored read that shapes a request. A consumer that
+    binds its own cursor and merge runs the refresher on an engine that is not one (the
+    core's download tests do); release 1.0.1 broke six of them with a read of its own."""
+
+    class _Kept:
+        def merge(self, engine: Engine, table: Table, frame: pd.DataFrame) -> MergeReceipt:
+            del engine, table
+            return MergeReceipt(written=len(frame), conflicts=0, inserted=len(frame))
+
+    port = replace(
+        _port(),
+        incremental=cast(IncrementalStrategy, _OneGap()),
+        merge_strategy=cast(MergeStrategy, _Kept()),
+    )
+    inputs = replace(
+        _inputs(prices_engine, (EURUSD,)), families=(port,), engine=cast(Engine, object())
+    )
+
+    (summary,) = FamilyRefresher().run(inputs).summaries
+
+    assert summary.inserted == 5 and summary.provider_outcome is ProviderOutcome.PROVIDER_VERIFIED
+
+
+def test_every_dated_full_upsert_family_starts_at_its_stored_tail() -> None:
+    """The declaration is per family, so a new one can forget it: a registered family whose
+    cursor returns the window as it is must have no date axis to read a tail from."""
+    exact = {
+        port.writer
+        for port in download_families().families()
+        if isinstance(port.incremental, FullWindow)
+    }
+    assert exact == {"upsert_etf_meta", "refresh_positions_summary"}
+    for port in download_families().families():
+        if isinstance(port.incremental, FullWindowFromTail):
+            assert port.incremental.date_column == port.availability_column, port.writer
+            column = port.target_table.c[port.incremental.date_column]
+            assert isinstance(column.type, (Date, DateTime)), port.writer
+            scoped = port.incremental.scope_column
+            assert scoped is None or scoped in port.target_table.c, port.writer
 
 
 def test_a_refetch_is_not_widened_to_the_stored_tail(prices_engine: Engine) -> None:

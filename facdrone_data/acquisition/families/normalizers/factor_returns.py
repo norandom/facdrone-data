@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from facdrone_data.acquisition.families.cursors import FullWindow
+from facdrone_data.acquisition.families.cursors import FullWindowFromTail
 from facdrone_data.acquisition.families.normalizers._base import (
     coerce_date,
     project_to_table,
@@ -103,7 +103,7 @@ def factor_returns_families() -> list[FamilyPort]:
             target_table=FACTOR_RETURNS,
             natural_key=("factor_id", "date"),
             provider=Provider.KEN_FRENCH,
-            incremental=FullWindow(),
+            incremental=FullWindowFromTail(scope_column="factor_id"),
             merge_strategy=UpsertPanel(),
             normalizer=normalizer,
             availability_column="date",
@@ -115,7 +115,7 @@ def factor_returns_families() -> list[FamilyPort]:
             target_table=FACTOR_RETURNS,
             natural_key=("factor_id", "date"),
             provider=Provider.AQR,
-            incremental=FullWindow(),
+            incremental=FullWindowFromTail(scope_column="factor_id"),
             merge_strategy=UpsertPanel(),
             normalizer=normalizer,
             availability_column="date",

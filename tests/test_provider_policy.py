@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import sys
 import types
+import zipfile
 from collections.abc import Iterator
 from datetime import date, datetime
 from pathlib import Path
@@ -60,7 +61,7 @@ def test_the_rows_keep_todays_timeouts() -> None:
         Provider.AQR: 120,
         Provider.YFINANCE: None,
         Provider.FRED: None,
-        Provider.CFTC: None,
+        Provider.CFTC: 30,
     }
     assert TIMEOUT_SECONDS == 30
 
@@ -143,8 +144,8 @@ def _sdk(monkeypatch: pytest.MonkeyPatch, name: str, **attributes: object) -> No
 def test_library_backed_transports_pass_no_timeout_of_their_own(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The rows with ``timeout_seconds=None`` are true: yfinance, fredapi and cot_reports make
-    their own requests and the module hands them no timeout."""
+    """The rows with ``timeout_seconds=None`` are true: yfinance and fredapi make their own
+    requests and the module hands them no timeout."""
     seen: list[dict[str, Any]] = []
 
     def record(*_args: object, **kwargs: Any) -> Any:
@@ -155,15 +156,19 @@ def test_library_backed_transports_pass_no_timeout_of_their_own(
     fred.return_value.get_series.side_effect = record
     _sdk(monkeypatch, "yfinance", download=record)
     _sdk(monkeypatch, "fredapi", Fred=fred)
-    _sdk(monkeypatch, "cot_reports", cot_year=record)
     live_yfinance()("AAA", *_WINDOW)
     live_fred("synthetic-fred-key")("SERIES", *_WINDOW)
-    live_cftc()(2025)
-    assert len(seen) == 3
+    assert len(seen) == 2
     assert all("timeout" not in kwargs for kwargs in seen)
     assert "timeout" not in fred.call_args.kwargs
     assert {POLICY[m].timeout_seconds for m in (Provider.YFINANCE, Provider.FRED)} == {None}
-    assert POLICY[Provider.CFTC].timeout_seconds is None
+
+
+def test_the_cftc_archive_fetch_carries_its_rows_timeout(urlopen: MagicMock) -> None:
+    with pytest.raises(zipfile.BadZipFile):  # the stub answers no archive
+        live_cftc()(2025)
+    assert urlopen.call_args.kwargs == {"timeout": POLICY[Provider.CFTC].timeout_seconds}
+    assert POLICY[Provider.CFTC].timeout_seconds == TIMEOUT_SECONDS
 
 
 # ── docs/providers.md prints the rows ────────────────────────────────────────

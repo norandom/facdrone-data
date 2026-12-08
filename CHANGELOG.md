@@ -23,10 +23,18 @@ the window (`facdrone-data refetch --family cftc_cot`).
   symbol. Verified on the yearly files 2000 to 2026: the 5,126 stored rows of the eleven
   symbols that were complete are reproduced value for value.
 
+- `refresh_cftc_cot` reads the CFTC's yearly archive itself (`read_year_archive`), in
+  memory, and no longer through `cot_reports`. That library extracts the archive into the
+  working directory and opens `annual.txt`; the CFTC named the member `Annual.TXT` for 2000
+  to 2002 and `annual_2007.txt` for 2007, so those four years failed, were skipped, and the
+  extracted files stayed in the working directory. The request now carries the CFTC row's
+  timeout of 30 seconds, where the library's request carried none.
+
 ### Removed
 
 - `CFTC_MAP` and `cftc_market_to_yf` in `facdrone_data.acquisition.families.symbol_mapping`,
   replaced by `CFTC_CONTRACTS` and `cftc_contract_to_yf`. No document named them.
+- The dependency on `cot-reports`.
 
 ## [1.0.3] - 2026-12-07
 

@@ -2,7 +2,7 @@
 # Copyright 2026 Marius Ciepluch
 """CFTC Commitment-of-Traders normalizer + the COT FamilyPort (R2.3, R5.2, R6.1).
 
-Pulls the CFTC Legacy Futures report directly (via ``cot_reports.cot_year``) — NOT FMP — and
+Reads the CFTC Legacy Futures report from the CFTC's own yearly file — NOT FMP — and
 stores it under the canonical YF commodity symbol in ``cftc_cot`` at weekly
 granularity. CFTC is keyless: there is no per-symbol provider call to map; the
 contract-code → YF mapping (``cftc_contract_to_yf``/``CFTC_CONTRACTS``) happens INSIDE
@@ -67,9 +67,9 @@ def _safe_float(value: object) -> float:
 class CftcCotNormalizer:
     """CFTC Legacy-Futures rows → ``cftc_cot``, keyed by the canonical YF symbol.
 
-    ``raw`` is a frame of ``cot_reports.cot_year(..., cot_report_type="legacy_fut")``
-    rows. Works row by row: map the contract code, skip unmapped/NA contracts and
-    NA dates, zero-fill-coerce every numeric, derive the nets by subtraction."""
+    ``raw`` is a frame of the yearly Legacy Futures file's rows. Works row by row: map the
+    contract code, skip unmapped/NA contracts and NA dates, zero-fill-coerce every numeric,
+    derive the nets by subtraction."""
 
     def normalize(
         self, raw: pd.DataFrame, *, symbol: CanonicalSymbol | None, as_of: datetime

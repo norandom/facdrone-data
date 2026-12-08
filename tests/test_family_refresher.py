@@ -192,7 +192,7 @@ def test_refresher_fails_open_when_a_transport_raises(prices_engine: Engine) -> 
     inputs = _inputs(prices_engine, (EURUSD,))
 
     def _boom(req: object) -> pd.DataFrame:
-        raise ModuleNotFoundError("No module named 'cot_reports'")
+        raise ModuleNotFoundError("No module named 'fredapi'")
 
     raising = FakeMarketDataClient(provider=Provider.FMP)
     raising.fetch = _boom  # type: ignore[method-assign]

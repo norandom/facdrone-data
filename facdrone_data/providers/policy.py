@@ -111,7 +111,8 @@ POLICY: Mapping[Provider, ProviderPolicy] = MappingProxyType(
             TIMEOUT_SECONDS, Publication(None, "monthly releases on the OECD calendar")
         ),
         Provider.CFTC: ProviderPolicy(
-            None, Publication(timedelta(days=3), "Tuesday positions released Friday 15:30 ET")
+            TIMEOUT_SECONDS,
+            Publication(timedelta(days=3), "Tuesday positions released Friday 15:30 ET"),
         ),
         Provider.KEN_FRENCH: ProviderPolicy(TIMEOUT_SECONDS, _LIBRARY),
         Provider.AQR: ProviderPolicy(120, _LIBRARY),  # the daily workbooks are about 30 MB

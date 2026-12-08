@@ -3,7 +3,7 @@
 """CFTC COT transport (R2.1, R2.3).
 
 Proves payload -> fetch -> normalize end-to-end with NO network: a RECORDED
-``cot_reports.cot_year`` Legacy-Futures frame is fed through an INJECTED per-year
+Legacy-Futures frame of the yearly file is fed through an INJECTED per-year
 transport, ``CftcCotClient.fetch`` derives the years covering the request window and
 concatenates the per-year frames into the RAW shape ``CftcCotNormalizer`` reads, and
 the REAL normalizer is then run over that frame and asserted to yield exactly the
@@ -15,9 +15,13 @@ Futures files for that contract and report date.
 
 from __future__ import annotations
 
+import io
+import zipfile
 from datetime import date, datetime
+from unittest.mock import patch
 
 import pandas as pd
+import pytest
 
 from facdrone_data.acquisition.families.normalizers.cftc import CftcCotNormalizer
 from facdrone_data.acquisition.schema import CFTC_COT
@@ -25,6 +29,7 @@ from facdrone_data.providers.cftc_source import (
     CftcCotClient,
     CotYearFetch,
     live_cftc,
+    read_year_archive,
 )
 from facdrone_data_types.ports import FetchRequest, MarketDataClient
 from facdrone_data_types.symbols import Provider
@@ -62,7 +67,7 @@ def _cot_row(
 
 
 def _recorded_year(year: int) -> pd.DataFrame:
-    """A recorded ``cot_year`` frame for one calendar year: one mapped GOLD row plus
+    """A recorded yearly frame for one calendar year: one mapped GOLD row plus
     one UNMAPPED market the normalizer must skip (R5.2)."""
     return pd.DataFrame(
         [
@@ -108,7 +113,7 @@ def test_fetch_spans_the_request_years_and_concatenates() -> None:
 
     # The window 2023-06 .. 2024-02 touches two calendar years; both are pulled whole.
     assert captured == [2023, 2024]
-    # Raw is the untouched cot_year shape: both markets, both years, no projection.
+    # Raw is the untouched yearly-file shape: both markets, both years, no projection.
     assert len(raw) == 4
     assert "CFTC Contract Market Code" in raw.columns
     assert "As of Date in Form YYYY-MM-DD" in raw.columns
@@ -340,16 +345,41 @@ def test_all_years_failing_yields_an_empty_fetch_that_still_normalizes() -> None
     assert out.empty
 
 
-def test_live_cftc_factory_imports_without_the_sdk_installed() -> None:
-    """The factory must BUILD without cot_reports installed (the import is deferred
-    into the returned transport); only CALLING the transport imports the SDK and
-    then fails with ImportError if it is absent."""
-    import importlib.util
+def _archive(members: dict[str, pd.DataFrame]) -> bytes:
+    payload = io.BytesIO()
+    with zipfile.ZipFile(payload, "w") as archive:
+        for name, frame in members.items():
+            archive.writestr(name, frame.to_csv(index=False))
+    return payload.getvalue()
 
-    transport = live_cftc()  # must NOT raise even when cot_reports is absent
-    assert callable(transport)
-    if importlib.util.find_spec("cot_reports") is None:
-        import pytest
 
-        with pytest.raises(ImportError):
-            transport(2025)
+@pytest.mark.parametrize("member", ["annual.txt", "Annual.TXT", "annual_2007.txt"])
+def test_a_yearly_archive_is_read_whatever_its_member_is_named(member: str) -> None:
+    """The CFTC named the member ``Annual.TXT`` for 2000 to 2002 and ``annual_2007.txt`` for
+    2007; a reader that opens ``annual.txt`` loses those four years."""
+    frame = read_year_archive(_archive({member: _recorded_year(2007)}))
+
+    assert len(frame) == 2
+    assert list(frame["As of Date in Form YYYY-MM-DD"]) == ["2007-07-04", "2007-07-04"]
+    out = CftcCotNormalizer().normalize(frame, symbol=None, as_of=datetime(2024, 3, 1, 12, 0))
+    assert [(r.symbol, r.date) for r in out.itertuples()] == [("GC=F", date(2007, 7, 4))]
+
+
+def test_a_yearly_archive_with_more_than_one_member_is_refused() -> None:
+    two = _archive({"annual.txt": _recorded_year(2007), "other.txt": _recorded_year(2008)})
+    with pytest.raises(ValueError, match="too many values"):
+        read_year_archive(two)
+
+
+def test_the_live_transport_requests_the_years_archive_and_writes_no_file() -> None:
+    """One GET per year for the CFTC's futures-only archive; the site refuses urllib's own
+    User-Agent, so the request names another. Nothing is extracted to disk."""
+    with patch("facdrone_data.providers.cftc_source.fetch_url") as fetched:
+        fetched.return_value = _archive({"annual_2007.txt": _recorded_year(2007)})
+        frame = live_cftc()(2007)
+
+    provider, url, headers = fetched.call_args.args
+    assert provider is Provider.CFTC
+    assert url == "https://www.cftc.gov/files/dea/history/deacot2007.zip"
+    assert "urllib" not in headers["User-Agent"].lower()
+    assert len(frame) == 2

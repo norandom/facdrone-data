@@ -7,8 +7,11 @@ All notable changes to this module are recorded here. The format follows
 
 ## [Unreleased]
 
-No schema change and no migration. Existing `cftc_cot` rows are corrected by re-requesting
-the window (`facdrone-data refetch --family cftc_cot`).
+## [1.0.4] - 2026-12-08
+
+`facdrone-data` 1.0.4 and `facdrone-data-types` 1.0.4, released together. No schema change
+and no migration. Existing `cftc_cot` rows are corrected by re-requesting the window
+(`facdrone-data refetch --family cftc_cot`).
 
 ### Fixed
 

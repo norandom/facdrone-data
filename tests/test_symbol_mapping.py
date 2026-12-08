@@ -1,13 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Marius Ciepluch
-"""Task 3.5: provider symbol mapping ported verbatim (R5.1, R5.2, R5.3)."""
+"""Task 3.5: provider symbol mapping (R5.1, R5.2, R5.3).
+
+The FMP and Dukascopy maps are ported verbatim. The CFTC map is keyed by contract market
+code; the ported map was keyed by market name, which the CFTC changes."""
 
 from __future__ import annotations
 
 import pytest
 
 from facdrone_data.acquisition.families.symbol_mapping import (
-    cftc_market_to_yf,
+    CFTC_CONTRACTS,
+    cftc_contract_to_yf,
     has_cot,
     to_duka,
     to_fmp,
@@ -70,13 +74,22 @@ def test_has_cot_is_true_only_for_commodities_in_the_table() -> None:
     assert has_cot("AAPL", AssetClass.COMMODITIES) is False  # not in the table
 
 
-def test_cftc_map_folds_multiple_market_names_to_one_symbol() -> None:
-    # Two crude names fold to CL=F; two natural-gas names fold to NG=F (R5.2).
-    assert cftc_market_to_yf("CRUDE OIL, LIGHT SWEET - NEW YORK MERCANTILE EXCHANGE") == "CL=F"
-    assert cftc_market_to_yf("WTI FINANCIAL CRUDE OIL - NEW YORK MERCANTILE EXCHANGE") == "CL=F"
-    assert cftc_market_to_yf("NATURAL GAS - NEW YORK MERCANTILE EXCHANGE") == "NG=F"
-    assert cftc_market_to_yf("E-MINI NATURAL GAS - NEW YORK MERCANTILE EXCHANGE") == "NG=F"
+def test_cftc_map_names_one_contract_per_symbol() -> None:
+    # Fifteen symbols, fifteen contracts: no second contract folds onto a symbol (R5.2).
+    assert len(CFTC_CONTRACTS) == len(set(CFTC_CONTRACTS.values())) == 15
+    assert all(has_cot(symbol, AssetClass.COMMODITIES) for symbol in CFTC_CONTRACTS.values())
+    assert cftc_contract_to_yf("067651") == "CL=F"  # crude oil, light sweet, NYMEX
+    assert cftc_contract_to_yf("06765A") is None  # WTI financial: another market
+    assert cftc_contract_to_yf("023651") == "NG=F"  # natural gas, NYMEX
+    assert cftc_contract_to_yf("023655") is None  # E-mini natural gas: another market
 
 
-def test_cftc_unmapped_market_returns_none_for_skip() -> None:
-    assert cftc_market_to_yf("LEAN HOGS - CHICAGO MERCANTILE EXCHANGE") is None  # R5.3
+@pytest.mark.parametrize("printed", ["085692", "085692 ", 85692, 85692.0])
+def test_cftc_contract_code_is_read_as_the_cftc_prints_it(printed: object) -> None:
+    # Padded in the yearly files before 2015; zero-filled again when parsed as a number.
+    assert cftc_contract_to_yf(printed) == "HG=F"
+
+
+@pytest.mark.parametrize("unmapped", ["054642", "", None, float("nan")])
+def test_cftc_unmapped_contract_returns_none_for_skip(unmapped: object) -> None:
+    assert cftc_contract_to_yf(unmapped) is None  # lean hogs, or no code at all (R5.3)

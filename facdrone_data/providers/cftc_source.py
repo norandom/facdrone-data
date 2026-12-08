@@ -4,19 +4,19 @@
 
 This module is the LIVE fetch layer for the ``cftc_cot`` family. CFTC is keyless
 and *not* per-symbol: the source pulls the Legacy Futures report a full year at a
-time directly from the CFTC (via ``cot_reports.cot_year``), and the market-name → YF
-symbol fold happens INSIDE ``CftcCotNormalizer`` (``CFTC_MAP``), not here. So
+time directly from the CFTC (via ``cot_reports.cot_year``), and the contract-code → YF
+symbol mapping happens INSIDE ``CftcCotNormalizer`` (``CFTC_CONTRACTS``), not here. So
 ``fetch`` ignores ``req.provider_symbol`` for symbol mapping and instead derives the
 calendar years spanning ``req.start..req.end``, calls the injected transport once per
 year, and concatenates the results into one raw frame.
 
 The returned frame is the RAW shape ``CftcCotNormalizer`` reads: exactly the
 ``cot_reports.cot_year(..., cot_report_type="legacy_fut")`` columns the normalizer
-consumes (``Market and Exchange Names``, ``As of Date in Form YYYY-MM-DD``, the
+consumes (``CFTC Contract Market Code``, ``As of Date in Form YYYY-MM-DD``, the
 ``Noncommercial``/``Commercial Positions-Long/Short (All)`` counts, ``Open Interest
 (All)``, the ``% of OI`` percentages and the ``Change in Noncommercial`` deltas). The
 adapter does no projection — ``cot_year`` already returns those columns — so a raw
-frame is passed through untouched and the normalizer does the row-by-row fold.
+frame is passed through untouched and the normalizer does the row-by-row mapping.
 
 The network call is an injected ``CotYearFetch`` transport so the adapter is pure and
 offline-testable; the live transport (``live_cftc``) lazily imports ``cot_reports``
@@ -84,7 +84,7 @@ class CftcCotClient:
 
     ``fetch`` derives the calendar years covering ``req.start..req.end``, calls the
     injected per-year transport for each, and concatenates the raw Legacy-Futures
-    frames — the RAW shape ``CftcCotNormalizer`` reads (the market-name fold and the
+    frames — the RAW shape ``CftcCotNormalizer`` reads (the contract-code mapping and the
     per-symbol keying happen inside the normalizer, so ``req.provider_symbol`` is not
     used for mapping here). A bad year fails open (it is skipped). Any
     non-``cftc_cot`` dataset returns empty → the refresher fails open and skips it."""

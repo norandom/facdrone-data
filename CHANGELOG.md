@@ -7,6 +7,27 @@ All notable changes to this module are recorded here. The format follows
 
 ## [Unreleased]
 
+No schema change and no migration. Existing `cftc_cot` rows are corrected by re-requesting
+the window (`facdrone-data refetch --family cftc_cot`).
+
+### Fixed
+
+- `refresh_cftc_cot` keys a report row by its CFTC contract market code, not by its market
+  name. The name is not stable: the yearly files pad it with a space before 2015, and copper,
+  crude oil, natural gas and heating oil were renamed in February 2022. With the name map a
+  request for a year before 2015 landed no row; copper and heating oil were stored from
+  February 2022 only; `CL=F` held the WTI financial contract from 2019-03-26 where that
+  contract was listed after the physical one; and `NG=F` held the E-mini contract from 2022
+  and stopped on 2024-08-27. Each of the fifteen symbols now maps to one contract
+  (`CFTC_CONTRACTS`), and a second contract on the same commodity is not folded onto the
+  symbol. Verified on the yearly files 2000 to 2026: the 5,126 stored rows of the eleven
+  symbols that were complete are reproduced value for value.
+
+### Removed
+
+- `CFTC_MAP` and `cftc_market_to_yf` in `facdrone_data.acquisition.families.symbol_mapping`,
+  replaced by `CFTC_CONTRACTS` and `cftc_contract_to_yf`. No document named them.
+
 ## [1.0.3] - 2026-12-07
 
 `facdrone-data` 1.0.3 and `facdrone-data-types` 1.0.3, released together. No schema change

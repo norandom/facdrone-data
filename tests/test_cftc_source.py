@@ -8,6 +8,9 @@ transport, ``CftcCotClient.fetch`` derives the years covering the request window
 concatenates the per-year frames into the RAW shape ``CftcCotNormalizer`` reads, and
 the REAL normalizer is then run over that frame and asserted to yield exactly the
 ``cftc_cot`` table columns (with the unmapped market dropped and the nets derived).
+
+The rows named "recorded" below carry the values the CFTC published in its yearly Legacy
+Futures files for that contract and report date.
 """
 
 from __future__ import annotations
@@ -36,14 +39,15 @@ _TABLE_COLUMNS = [c.name for c in CFTC_COT.columns]
 
 
 def _cot_row(
-    market: str, as_of: str, *, counts: tuple[int, int, int, int, int]
+    contract: object, market: str, as_of: str, *, counts: tuple[int, int, int, int, int]
 ) -> dict[str, object]:
-    """One Legacy-Futures record carrying exactly the columns the normalizer reads.
+    """One Legacy-Futures record carrying the columns the normalizer reads, and the name.
 
     ``counts`` is ``(noncomm_long, noncomm_short, comm_long, comm_short, open_interest)``."""
     ncl, ncs, cl, cs, oi = counts
     return {
         "Market and Exchange Names": market,
+        "CFTC Contract Market Code": contract,
         "As of Date in Form YYYY-MM-DD": as_of,
         "Open Interest (All)": oi,
         "Noncommercial Positions-Long (All)": ncl,
@@ -63,12 +67,14 @@ def _recorded_year(year: int) -> pd.DataFrame:
     return pd.DataFrame(
         [
             _cot_row(
+                "088691",
                 "GOLD - COMMODITY EXCHANGE INC.",
                 f"{year}-07-04",
                 counts=(200_000, 120_000, 90_000, 160_000, 500_000),
             ),
             _cot_row(
-                "LEAN HOGS - CHICAGO MERCANTILE EXCHANGE",  # not in CFTC_MAP → skipped
+                "054642",  # not in CFTC_CONTRACTS → skipped
+                "LEAN HOGS - CHICAGO MERCANTILE EXCHANGE",
                 f"{year}-07-04",
                 counts=(1_000, 2_000, 3_000, 4_000, 10_000),
             ),
@@ -104,7 +110,7 @@ def test_fetch_spans_the_request_years_and_concatenates() -> None:
     assert captured == [2023, 2024]
     # Raw is the untouched cot_year shape: both markets, both years, no projection.
     assert len(raw) == 4
-    assert "Market and Exchange Names" in raw.columns
+    assert "CFTC Contract Market Code" in raw.columns
     assert "As of Date in Form YYYY-MM-DD" in raw.columns
 
 
@@ -118,7 +124,7 @@ def test_recorded_payload_maps_through_the_real_normalizer_to_cftc_cot() -> None
     assert list(out.columns) == _TABLE_COLUMNS
     # Two years, one MAPPED gold row each; the unmapped market is skipped (R5.2).
     assert len(out) == 2
-    assert set(out["symbol"]) == {"GC=F"}  # market-name fold, keyless family
+    assert set(out["symbol"]) == {"GC=F"}  # mapped by contract code, keyless family
     assert sorted(out["date"]) == [date(2023, 7, 4), date(2024, 7, 4)]
     row = out.iloc[0]
     assert row["open_interest"] == 500_000
@@ -136,6 +142,7 @@ def test_unmapped_and_bad_numerics_zero_fill_through_the_normalizer() -> None:
             [
                 {
                     "Market and Exchange Names": "SILVER - COMMODITY EXCHANGE INC.",
+                    "CFTC Contract Market Code": "084691",
                     "As of Date in Form YYYY-MM-DD": "2024-01-09",
                     "Open Interest (All)": "n/a",  # bad → 0
                     "Noncommercial Positions-Long (All)": "",  # bad → 0
@@ -166,40 +173,136 @@ def test_unmapped_and_bad_numerics_zero_fill_through_the_normalizer() -> None:
     assert row["pct_noncomm_long"] == 0.0  # zero-filled float
 
 
-def test_folded_duplicate_markets_dedup_to_one_natural_key_keep_last() -> None:
-    """Two market names that fold to the SAME YF symbol on the same date must not survive as
-    duplicate (symbol, date) rows — that would crash upsert_panel's single VALUES batch with a
-    Postgres cardinality error. Dedup keep="last" (row-by-row last-write-wins)."""
+def _normalized(rows: list[dict[str, object]]) -> pd.DataFrame:
+    return CftcCotNormalizer().normalize(
+        pd.DataFrame(rows), symbol=None, as_of=datetime(2024, 2, 1, 12, 0)
+    )
 
-    def _t(year: int) -> pd.DataFrame:
-        del year
-        return pd.DataFrame(
-            [
-                _cot_row(
-                    "CRUDE OIL, LIGHT SWEET - NEW YORK MERCANTILE EXCHANGE",  # → CL=F
-                    "2024-01-09",
-                    counts=(200_000, 100_000, 80_000, 150_000, 400_000),
-                ),
-                _cot_row(
-                    "WTI FINANCIAL CRUDE OIL - NEW YORK MERCANTILE EXCHANGE",  # → CL=F (same key)
-                    "2024-01-09",
-                    counts=(11_000, 22_000, 33_000, 44_000, 99_000),
-                ),
-            ]
-        )
 
-    client = CftcCotClient(transport=_t)
-    req = FetchRequest("CL=F", "cftc_cot", date(2024, 1, 1), date(2024, 1, 31))
-    out = CftcCotNormalizer().normalize(
-        client.fetch(req), symbol=None, as_of=datetime(2024, 2, 1, 12, 0)
+def test_a_second_contract_on_the_same_commodity_is_not_the_symbol() -> None:
+    """Recorded 2024-01-09: the WTI financial contract is listed after the physical one. It
+    is a different market with its own code; the symbol keeps the contract it trades."""
+    out = _normalized(
+        [
+            _cot_row(
+                "067651",
+                "WTI-PHYSICAL - NEW YORK MERCANTILE EXCHANGE",
+                "2024-01-09",
+                counts=(330_308, 160_626, 640_427, 825_054, 1_598_167),
+            ),
+            _cot_row(
+                "06765A",
+                "WTI FINANCIAL CRUDE OIL - NEW YORK MERCANTILE EXCHANGE",
+                "2024-01-09",
+                counts=(49_143, 14_604, 51_337, 70_272, 127_095),
+            ),
+        ]
     )
 
     assert list(out.columns) == _TABLE_COLUMNS
+    assert len(out) == 1
+    row = out.iloc[0]
+    assert (row["symbol"], row["date"]) == ("CL=F", date(2024, 1, 9))
+    assert row["open_interest"] == 1_598_167
+    assert row["noncomm_net"] == 330_308 - 160_626
+
+
+def test_a_renamed_market_stays_one_series() -> None:
+    """Recorded copper: the padded name and code of the files before 2015, the last week
+    under the old name and the first under the new one (February 2022) are one contract."""
+    out = _normalized(
+        [
+            _cot_row(
+                "085692 ",
+                "COPPER-GRADE #1 - COMMODITY EXCHANGE INC. ",
+                "2014-12-30",
+                counts=(44_538, 79_591, 92_094, 45_609, 159_107),
+            ),
+            _cot_row(
+                "085692",
+                "COPPER-GRADE #1 - COMMODITY EXCHANGE INC.",
+                "2022-02-01",
+                counts=(68_984, 52_829, 84_446, 105_499, 198_437),
+            ),
+            _cot_row(
+                "085692",
+                "COPPER- #1 - COMMODITY EXCHANGE INC.",
+                "2022-02-08",
+                counts=(74_302, 55_447, 83_203, 108_726, 201_860),
+            ),
+        ]
+    )
+
+    assert set(out["symbol"]) == {"HG=F"}
+    assert sorted(out["date"]) == [date(2014, 12, 30), date(2022, 2, 1), date(2022, 2, 8)]
+    assert sorted(out["open_interest"]) == [159_107, 198_437, 201_860]
+
+
+def test_a_misspelled_market_name_does_not_lose_the_week() -> None:
+    """Recorded 2022-02-08: the CFTC printed heating oil as "NY HARBOR USLD" for one week."""
+    out = _normalized(
+        [
+            _cot_row(
+                "022651",
+                "NY HARBOR USLD - NEW YORK MERCANTILE EXCHANGE",
+                "2022-02-08",
+                counts=(59_340, 52_885, 177_626, 210_060, 349_618),
+            )
+        ]
+    )
+
+    assert [(r.symbol, r.date, r.open_interest) for r in out.itertuples()] == [
+        ("HO=F", date(2022, 2, 8), 349_618)
+    ]
+
+
+def test_a_contract_code_parsed_as_a_number_still_maps() -> None:
+    """A frame whose code column held digits only loses the leading zero when parsed."""
+    out = _normalized(
+        [
+            _cot_row(
+                88691,
+                "GOLD - COMMODITY EXCHANGE INC.",
+                "2024-01-09",
+                counts=(200_000, 120_000, 90_000, 160_000, 500_000),
+            ),
+            _cot_row(
+                2602.0,
+                "CORN - CHICAGO BOARD OF TRADE",
+                "2024-01-09",
+                counts=(300_000, 250_000, 600_000, 620_000, 1_400_000),
+            ),
+        ]
+    )
+
+    assert sorted(out["symbol"]) == ["GC=F", "ZC=F"]
+
+
+def test_a_repeated_report_dedups_to_one_natural_key_keep_last() -> None:
+    """A frame that repeats a contract's report must not survive as duplicate (symbol, date)
+    rows: that would crash upsert_panel's single VALUES batch with a Postgres cardinality
+    error. Dedup keep="last" (row-by-row last-write-wins)."""
+    out = _normalized(
+        [
+            _cot_row(
+                "067651",
+                "WTI-PHYSICAL - NEW YORK MERCANTILE EXCHANGE",
+                "2024-01-09",
+                counts=(200_000, 100_000, 80_000, 150_000, 400_000),
+            ),
+            _cot_row(
+                "067651",
+                "WTI-PHYSICAL - NEW YORK MERCANTILE EXCHANGE",
+                "2024-01-09",
+                counts=(11_000, 22_000, 33_000, 44_000, 99_000),
+            ),
+        ]
+    )
+
     assert len(out) == 1  # collapsed to a single (CL=F, 2024-01-09) row
     row = out.iloc[0]
-    assert row["symbol"] == "CL=F"
-    assert row["date"] == date(2024, 1, 9)
-    assert row["open_interest"] == 99_000  # keep="last": the WTI-financial row wins
+    assert (row["symbol"], row["date"]) == ("CL=F", date(2024, 1, 9))
+    assert row["open_interest"] == 99_000  # keep="last"
     assert row["noncomm_net"] == 11_000 - 22_000
 
 

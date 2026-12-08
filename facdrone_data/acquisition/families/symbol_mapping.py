@@ -9,9 +9,9 @@ Price identities come from the instrument table; the other mappings are fixed ta
   routes the symbol to the yfinance fallback (D8).
 * ``to_fmp`` / ``has_cot`` (``_YF_TO_FMP``) — YF→FMP
   fundamentals/COT symbol and the commodity COT-eligibility check.
-* ``CFTC_MAP`` / ``cftc_market_to_yf`` — the CFTC market
-  name → YF symbol map, deliberately **non-bijective** (crude/natgas names fold to
-  ``CL=F``/``NG=F``); kept outside the round-trip-validated registry (D9).
+* ``CFTC_CONTRACTS`` / ``cftc_contract_to_yf`` — the CFTC contract market code → YF
+  symbol map, one futures contract per symbol; kept outside the round-trip-validated
+  registry (D9).
 
 Price symbols not yet in the table use a forex/crypto/identity fallback.
 The identity table is injected: the module reads no identity file of its own
@@ -74,25 +74,27 @@ _YF_TO_FMP: Final[dict[str, str]] = {
     "DX-Y.NYB": "DX-Y.NYB",
 }
 
-# CFTC market name → YF symbol. Non-bijective on purpose.
-CFTC_MAP: Final[dict[str, str]] = {
-    "GOLD - COMMODITY EXCHANGE INC.": "GC=F",
-    "SILVER - COMMODITY EXCHANGE INC.": "SI=F",
-    "COPPER- #1 - COMMODITY EXCHANGE INC.": "HG=F",
-    "CRUDE OIL, LIGHT SWEET - NEW YORK MERCANTILE EXCHANGE": "CL=F",
-    "WTI FINANCIAL CRUDE OIL - NEW YORK MERCANTILE EXCHANGE": "CL=F",
-    "NATURAL GAS - NEW YORK MERCANTILE EXCHANGE": "NG=F",
-    "E-MINI NATURAL GAS - NEW YORK MERCANTILE EXCHANGE": "NG=F",
-    "NY HARBOR ULSD - NEW YORK MERCANTILE EXCHANGE": "HO=F",
-    "CORN - CHICAGO BOARD OF TRADE": "ZC=F",
-    "SOYBEANS - CHICAGO BOARD OF TRADE": "ZS=F",
-    "WHEAT-SRW - CHICAGO BOARD OF TRADE": "ZW=F",
-    "COTTON NO. 2 - ICE FUTURES U.S.": "CT=F",
-    "COFFEE C - ICE FUTURES U.S.": "KC=F",
-    "COCOA - ICE FUTURES U.S.": "CC=F",
-    "SUGAR NO. 11 - ICE FUTURES U.S.": "SB=F",
-    "PLATINUM - NEW YORK MERCANTILE EXCHANGE": "PL=F",
-    "PALLADIUM - NEW YORK MERCANTILE EXCHANGE": "PA=F",
+# CFTC contract market code → YF symbol: the one futures contract each symbol trades. The
+# code is the key because the market NAME is not stable. The yearly files pad it with a
+# space before 2015; copper, crude oil, natural gas and heating oil were renamed in February
+# 2022; the softs carry their exchange's successive names. A second contract on the same
+# commodity (WTI financial, E-mini natural gas) has its own code and is a different market.
+CFTC_CONTRACTS: Final[dict[str, str]] = {
+    "088691": "GC=F",  # gold, COMEX
+    "084691": "SI=F",  # silver, COMEX
+    "085692": "HG=F",  # copper, COMEX
+    "076651": "PL=F",  # platinum, NYMEX
+    "075651": "PA=F",  # palladium, NYMEX
+    "067651": "CL=F",  # crude oil, light sweet (WTI physical), NYMEX
+    "023651": "NG=F",  # natural gas (Henry Hub), NYMEX
+    "022651": "HO=F",  # heating oil (NY Harbor ULSD), NYMEX
+    "002602": "ZC=F",  # corn, CBOT
+    "005602": "ZS=F",  # soybeans, CBOT
+    "001602": "ZW=F",  # wheat, soft red winter, CBOT
+    "033661": "CT=F",  # cotton no. 2
+    "083731": "KC=F",  # coffee C
+    "073732": "CC=F",  # cocoa
+    "080732": "SB=F",  # sugar no. 11
 }
 
 
@@ -124,9 +126,12 @@ def has_cot(yf_symbol: str, asset_class: AssetClass) -> bool:
     return yf_symbol in _YF_TO_FMP and asset_class == AssetClass.COMMODITIES
 
 
-def cftc_market_to_yf(market_name: str) -> str | None:
-    """CFTC market name → YF symbol, or ``None`` for an unmapped market (skip)."""
-    return CFTC_MAP.get(market_name)
+def cftc_contract_to_yf(contract_code: object) -> str | None:
+    """CFTC contract market code → YF symbol, or ``None`` for an unmapped contract (skip).
+
+    The code is compared as the CFTC prints it, six characters: without the padding of the
+    older yearly files, and zero-filled again where a frame parsed the column as numbers."""
+    return CFTC_CONTRACTS.get(str(contract_code).strip().removesuffix(".0").zfill(6))
 
 
 # ── Dukascopy tick feed ─────────────────────────────────────────────────────

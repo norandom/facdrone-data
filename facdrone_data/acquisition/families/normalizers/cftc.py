@@ -5,14 +5,16 @@
 Pulls the CFTC Legacy Futures report directly (via ``cot_reports.cot_year``) — NOT FMP — and
 stores it under the canonical YF commodity symbol in ``cftc_cot`` at weekly
 granularity. CFTC is keyless: there is no per-symbol provider call to map; the
-market-name → YF fold (``cftc_market_to_yf``/``CFTC_MAP``) happens INSIDE the
-normalizer, so the port sets no ``symbol_mapper``.
+contract-code → YF mapping (``cftc_contract_to_yf``/``CFTC_CONTRACTS``) happens INSIDE
+the normalizer, so the port sets no ``symbol_mapper``.
 
 Payload quirks this normalizer applies:
 
-* The ``Market and Exchange Names`` column maps to a YF symbol via the
-  deliberately non-bijective ``CFTC_MAP`` (crude/natgas names fold to one symbol,
-  R5.2); a row whose market is unmapped or NA is SKIPPED, never a failure.
+* The ``CFTC Contract Market Code`` column maps to a YF symbol via ``CFTC_CONTRACTS``,
+  one contract per symbol. The market NAME is not read: it is padded before 2015 and four
+  of these markets were renamed in 2022, so a name map stored copper and heating oil from
+  2022 only and replaced crude oil and natural gas with their smaller second contracts.
+  A row whose contract is unmapped or NA is SKIPPED, never a failure (R5.2).
 * ``_safe_int``/``_safe_float`` ZERO-FILL bad values (``int(float(v))`` / ``float(v)``
   on failure → ``0`` / ``0.0``), and the derived ``noncomm_net``/``comm_net`` are a
   zero-fill-before-subtract (``long_all - short_all`` after coercion).
@@ -34,7 +36,7 @@ from facdrone_data.acquisition.families.normalizers._base import (
     stamp_updated_at,
 )
 from facdrone_data.acquisition.families.ports import FamilyPort
-from facdrone_data.acquisition.families.symbol_mapping import cftc_market_to_yf
+from facdrone_data.acquisition.families.symbol_mapping import cftc_contract_to_yf
 from facdrone_data.acquisition.merge import UpsertPanel
 from facdrone_data.acquisition.schema import CFTC_COT
 from facdrone_data_types.symbols import Provider
@@ -66,22 +68,21 @@ class CftcCotNormalizer:
     """CFTC Legacy-Futures rows → ``cftc_cot``, keyed by the canonical YF symbol.
 
     ``raw`` is a frame of ``cot_reports.cot_year(..., cot_report_type="legacy_fut")``
-    rows. Works row by row: map the market name, skip unmapped/NA markets and
+    rows. Works row by row: map the contract code, skip unmapped/NA contracts and
     NA dates, zero-fill-coerce every numeric, derive the nets by subtraction."""
 
     def normalize(
         self, raw: pd.DataFrame, *, symbol: CanonicalSymbol | None, as_of: datetime
     ) -> pd.DataFrame:
-        del symbol  # CFTC is keyless: the market-name fold supplies the symbol per row
+        del symbol  # CFTC is keyless: the contract code supplies the symbol per row
         columns = [c.name for c in CFTC_COT.columns]
         if raw.empty:
             return pd.DataFrame(columns=columns)
 
         rows: list[dict[str, object]] = []
         for _, r in raw.iterrows():
-            market = r.get("Market and Exchange Names", "")
-            yf_symbol = cftc_market_to_yf(market) if isinstance(market, str) else None
-            if yf_symbol is None:  # unmapped or NA market → skip, do not fail (R5.2)
+            yf_symbol = cftc_contract_to_yf(r.get("CFTC Contract Market Code"))
+            if yf_symbol is None:  # unmapped or NA contract → skip, do not fail (R5.2)
                 continue
 
             date_val = r.get("As of Date in Form YYYY-MM-DD", "")
@@ -121,12 +122,11 @@ class CftcCotNormalizer:
 
         out = pd.DataFrame(rows)
         out["date"] = coerce_date(out["date"])  # weekly granularity, plain ``.dt.date``
-        # The non-bijective CFTC_MAP folds several market names onto one YF symbol (e.g. both
-        # crude and both natural-gas contracts), so one fetch year can emit duplicate
-        # ``(symbol, date)`` natural keys. Dedup keep="last" gives the same result as a per-row
-        # ``ON CONFLICT DO UPDATE`` upsert (last write wins) and
-        # satisfies the ``upsert_panel`` precondition (merge.py): a duplicate PK within one VALUES
-        # batch is a Postgres cardinality error, never silently coalesced.
+        # One contract maps to one symbol and the CFTC prints one row per contract and report
+        # date, so a duplicate ``(symbol, date)`` can only come from a frame that repeats a
+        # report. Dedup keep="last" gives the same result as a per-row ``ON CONFLICT DO UPDATE``
+        # upsert (last write wins) and satisfies the ``upsert_panel`` precondition (merge.py): a
+        # duplicate PK within one VALUES batch is a Postgres cardinality error.
         out = out.drop_duplicates(subset=["symbol", "date"], keep="last").reset_index(drop=True)
         stamped = stamp_updated_at(out, CFTC_COT, as_of)
         return project_to_table(stamped, CFTC_COT)
@@ -135,7 +135,7 @@ class CftcCotNormalizer:
 def cftc_families() -> list[FamilyPort]:
     """The CFTC COT port (group ``cftc``): ``refresh_cftc_cot`` → ``cftc_cot``.
 
-    Keyless (no ``symbol_mapper``): the normalizer folds the market name to the YF
+    Keyless (no ``symbol_mapper``): the normalizer maps the contract code to the YF
     symbol internally; ``FullWindow`` always fetches the requested window (the
     endpoint returns full-year history and the upsert dedups on the natural key)."""
     return [
